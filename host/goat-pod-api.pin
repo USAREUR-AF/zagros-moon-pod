@@ -7,5 +7,5 @@
 # command). Both values change in one pull request. Empty values mean no release is pinned yet:
 # the installer changes nothing, and first-boot uses a goat-pod-api already on PATH.
 GOAT_POD_API_REPO=USAREUR-AF/goatcore
-GOAT_POD_API_TAG=
-GOAT_POD_API_SHA256SUMS_SHA256=
+GOAT_POD_API_TAG=goat-pod-api/v0.1.0
+GOAT_POD_API_SHA256SUMS_SHA256=fa439b3d1aff207017bc5b18178c1e696b264f58167928a7fd245737d18f7baf

@@ -20,7 +20,11 @@ cp "$FIRST_BOOT_SCRIPT" "$ROOT/host/zenoh-router.json5.tmpl" \
     "$ROOT/host/goat-doctor.service.example" \
     "$ROOT/host/goat-doctor.timer.example" \
     "$ROOT/host/goat-pod-api.service.example" \
-    "$ROOT/host/install-goat-pod-api.sh" "$ROOT/host/goat-pod-api.pin" "$REPO/host/"
+    "$ROOT/host/install-goat-pod-api.sh" "$REPO/host/"
+# This test covers the unpinned path (goat-pod-api from PATH), so it writes an empty pin rather
+# than copying the repository's, which names a published release.
+printf 'GOAT_POD_API_REPO=USAREUR-AF/goatcore\nGOAT_POD_API_TAG=\nGOAT_POD_API_SHA256SUMS_SHA256=\n' \
+    > "$REPO/host/goat-pod-api.pin"
 : > "$WORK/bundle.cbor"
 
 cat > "$BIN/id" <<'EOF'
