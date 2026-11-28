@@ -27,7 +27,7 @@ jobs:
         env:
           HEAD_REF: ${{ github.head_ref }}
         run: |
-          ref=integration/adr-1251
+          ref=main
           if [ -n "$HEAD_REF" ] && git ls-remote --exit-code --heads \
               https://github.com/USAREUR-AF/goatcore "$HEAD_REF" >/dev/null 2>&1; then
             ref="$HEAD_REF"
