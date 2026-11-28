@@ -153,6 +153,7 @@ your real one comes from your bundle.
         permission: "allow",
         key_exprs: ["**"],
       },
+      // @carriage-rules
     ],
     subjects: [
       {
@@ -165,18 +166,22 @@ your real one comes from your bundle.
         cert_common_names: ["<verified-fabric-router-cn>"],
         link_protocols: ["tls", "quic"],
       },
+      // @carriage-subjects
     ],
     policies: [
       { rules: ["pod-firstparty"], subjects: ["pod-peer", "fabric-peer"] },
       { rules: ["pod-inbound-local-interest", "pod-inbound-local-delivery"], subjects: ["pod-peer"] },
       { rules: ["pod-inbound-fabric-data", "pod-inbound-fabric-interest"], subjects: ["fabric-peer"] },
       { rules: ["fabric-interest"], subjects: ["fabric-peer"] },
+      // @carriage-policies
     ],
   },
 }
 ```
 
-That is the whole file. There is no rocksdb storage block, no per-tenant rule fan-out, no
+That is the whole file when the pod carries no other source. The three `// @carriage-…` comment
+lines mark where goat-pod-api adds the entries for carried sources
+([Carried sources](#carried-sources-goat-pod-api)). There is no rocksdb storage block, no per-tenant rule fan-out, no
 adminspace — see [Complexity](#why-it-is-this-small-complexity) for why.
 
 ## Section-by-section
@@ -250,6 +255,100 @@ fabric uses to send data to the pod. This template also adds `declare_queryable`
 rules: a local query can reach a fabric queryable, and its reply can return to the local client.
 The namespace and direction limits apply to both operations. When both namespaces are the pod
 slot, as on the sandbox, `pod-firstparty` intentionally still permits normal slot publishing.
+
+## Carried sources (goat-pod-api)
+
+Status: built (goatcore `ops/goat-pod-api`, ADR 1251 phases 2 and 5, pod side). Tested on every
+pull request by `tests/pod-carriage-local.sh` against zenohd 1.9.0.
+
+A device that holds its own goat certificate can publish and read through this pod under its own
+slot when the pod's signed rule generation carries it. goat-pod-api, a host service, does this:
+
+| Step | What happens |
+|---|---|
+| Pull | Every minute it fetches `GET /api/carriage/pods/<pod-slot>/generation` from the portal with the pod's portal API key (the goat profile's `portal.token`, issued at enrollment) |
+| Verify | It checks the signature against the portal signer certificate named in the profile (`POD_API_SIGNER_CERT`) and refuses a generation lower than the one it holds |
+| Render | It inserts the entries below at the three markers of `config.base.json5` (first-boot's template rendering) and leaves every other line unchanged |
+| Apply | It writes `config.json5`, restarts the router container (zenohd 1.9 loads an ACL change only on restart), waits for health. When it fails, a change that only adds a source rolls back to the last known good file. A change that takes a grant away never does: the router runs `config.base.json5`, which carries no source, or is stopped, and the change is tried again (tested with a stub router, not run on a pod; goat-pod-api built before goatcore `a97a12f1` restores the last known good file in both cases) |
+
+For each carried source the rendering adds:
+
+| Entry | Grants |
+|---|---|
+| One subject per certificate CN the generation names for the source (`carriage-cn-<n>`) | identifies that device, or the ingress adapters of a keyless source |
+| `carriage-src-<slot>-in`, bound to those subjects | `put`, `delete`, `declare_queryable`, `reply`, `liveliness_token` on the source's own write expressions, entering the pod |
+| `carriage-src-<slot>-up`, bound to `fabric-peer` | the same messages on the same expressions, leaving toward the fabric |
+| `carriage-src-<slot>-query-in` / `-query-out` | queries from the fabric to what the source serves |
+| `carriage-read-*`, bound to all carried subjects and `fabric-peer` | interest and delivery on the generation's read set (`*/**` by default; never a bare `**`) |
+
+A write expression outside the source's own slot (`<slot>/…` or `volatile/<slot>/…`) makes the whole
+generation invalid; the pod keeps the one it holds. A certificate the generation does not name gets
+nothing, because the ACL denies by default. The pod's own rules (`pod-firstparty`, `pod-inbound-*`,
+`fabric-interest`) are unchanged.
+
+The pod's local authority (named in the generation) can add, extend, revoke or reactivate rules
+for this pod while it is cut off, through the local API, `goat pod`, or the Gatepost page; see
+goatcore `docs/operations/goat-pod-api.md`.
+
+Enable it with these profile settings, then re-run first-boot:
+
+| Setting | Value |
+|---|---|
+| `POD_API_SIGNER_CERT` | the portal signer certificate (PEM), obtained through the trusted onboarding channel |
+| `POD_API_PORTAL_URL` | the portal base URL; empty runs the pod on its last generation and local rules |
+| `POD_API_LISTEN` | where the local API listens (default `127.0.0.1:8447`; add the pod's mesh address) |
+
+first-boot installs the goat-pod-api release pinned in `host/goat-pod-api.pin` with
+`host/install-goat-pod-api.sh`: it checks that `SHA256SUMS` has the pinned digest, that cosign
+verifies its signature as goatcore's `goat-pod-api-release.yml` for exactly the pinned tag, and that
+the binary and `gatepost.html` have the digests it lists, and installs them to `/usr/local/bin` and
+`/usr/local/share/goat-pod-api/` only then; any mismatch stops first-boot before the router config
+changes. The host needs `cosign`. The pinned release is `goat-pod-api/v0.1.0`. With empty pin values,
+first-boot uses a `goat-pod-api` already on `PATH` (`POD_API_INSTALL=0` keeps such a build even when a
+release is pinned). It then writes `${POD_STATE_DIR}/pod-api/config.json`, renders the router config through
+`goat-pod-api render`, and installs `goat-pod-api.service`. Without goat-pod-api on the host, or
+without `POD_API_SIGNER_CERT`, the pod carries only its own slot, as before.
+
+### Turn carriage off, and on again
+
+Run on a pod on 2026-11-24, off and on, with a carried device. Off took 8 s and on took 19 s; each restarts the router once,
+which drops local sessions. While off, the pod's own slot kept reaching the core, the device was refused at the pod, and
+nothing of goat-pod-api ran.
+
+**Off.** As root, with your own profile and state directory:
+
+```sh
+set -euo pipefail
+PROFILE=/opt/moon-pod/profiles/<profile>/profile.env
+cd /var/lib/goat-moon/zenoh
+if grep -q carriage- config.base.json5; then echo "config.base.json5 carries a device; stop" >&2; exit 1; fi
+sed -i 's/^POD_API_SIGNER_CERT=/#&/' "$PROFILE"
+systemctl disable --now goat-pod-api
+install -m 600 config.base.json5 config.last-known-good.json5
+install -m 600 config.base.json5 config.json5
+docker restart -t 1 goat-moon-zenoh-router
+for i in $(seq 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' goat-moon-zenoh-router)" = healthy ] && break; sleep 2; done
+docker inspect -f '{{.State.Health.Status}}' goat-moon-zenoh-router | grep -qx healthy
+sha256sum config.json5 | cut -d' ' -f1 > .config.applied.sha256
+```
+
+The profile line is commented out so that the next first-boot does not turn carriage on. The last known good file is replaced
+because first-boot restores it when a new config fails, and it may admit a carried device.
+
+Off looks like: `systemctl is-active goat-pod-api` says `inactive`; nothing listens on port 8447; `config.json5`,
+`config.base.json5` and `config.last-known-good.json5` are identical; a publish under the pod's own slot reaches the fabric.
+
+| Kept, unchanged | Does not happen while off |
+|---|---|
+| In `<state>/pod-api/`: `ledger.jsonl` and `ledger.jsonl.ack`, `generation.json` (the held generation), `central-archive.json`, `config.json`. The binary, the Gatepost page, and the unit file (disabled) | Pulls, ledger uploads (unsent lines wait), the local API and Gatepost. The portal and the core are not touched |
+
+**On.** Remove the `#` before `POD_API_SIGNER_CERT` and re-run first-boot with the same profile and bundle. It renders from the
+held generation, then starts `goat-pod-api`, which pulls at once. Until that first pull succeeds, a device whose rule was
+revoked centrally while carriage was off is admitted again, at most until its rule's end date. When rules may have been
+revoked meanwhile, turn carriage on only with the portal reachable. (This window is read from the code, not run.)
+
+On looks like: the service is active, `/v1/status` says `connected` with the current generation, and the file that
+`goat-pod-api render --config <state>/pod-api/config.json --out <file>` writes is identical to `config.json5`.
 
 ## Why it is this small (complexity)
 
