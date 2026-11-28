@@ -290,7 +290,7 @@ The pod's local authority (named in the generation) can add, extend, revoke or r
 for this pod while it is cut off, through the local API, `goat pod`, or the Gatepost page; see
 goatcore `docs/operations/goat-pod-api.md`.
 
-Enable it with two profile settings, then re-run first-boot:
+Enable it with these profile settings, then re-run first-boot:
 
 | Setting | Value |
 |---|---|
@@ -303,9 +303,9 @@ first-boot installs the goat-pod-api release pinned in `host/goat-pod-api.pin` w
 verifies its signature as goatcore's `goat-pod-api-release.yml` for exactly the pinned tag, and that
 the binary and `gatepost.html` have the digests it lists, and installs them to `/usr/local/bin` and
 `/usr/local/share/goat-pod-api/` only then; any mismatch stops first-boot before the router config
-changes. The host needs `cosign`. No release is pinned yet; until one is, first-boot uses a
-`goat-pod-api` already on `PATH` (`POD_API_INSTALL=0` keeps such a build even once a release is
-pinned). It then writes `${POD_STATE_DIR}/pod-api/config.json`, renders the router config through
+changes. The host needs `cosign`. The pinned release is `goat-pod-api/v0.1.0`. With empty pin values,
+first-boot uses a `goat-pod-api` already on `PATH` (`POD_API_INSTALL=0` keeps such a build even when a
+release is pinned). It then writes `${POD_STATE_DIR}/pod-api/config.json`, renders the router config through
 `goat-pod-api render`, and installs `goat-pod-api.service`. Without goat-pod-api on the host, or
 without `POD_API_SIGNER_CERT`, the pod carries only its own slot, as before.
 
