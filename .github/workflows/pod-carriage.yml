@@ -20,25 +20,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Choose the goatcore ref
-        id: goatcore
-        # A goatcore branch with the same name as this pull request's branch is built when it
-        # exists, so a change spanning both repositories is tested together.
-        env:
-          HEAD_REF: ${{ github.head_ref }}
-        run: |
-          ref=main
-          if [ -n "$HEAD_REF" ] && git ls-remote --exit-code --heads \
-              https://github.com/USAREUR-AF/goatcore "$HEAD_REF" >/dev/null 2>&1; then
-            ref="$HEAD_REF"
-          fi
-          echo "goatcore ref: $ref"
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      # goat-pod-api is built from goatcore main. The ref is fixed rather than taken from the pull
+      # request's branch name, which is untrusted input.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: USAREUR-AF/goatcore
-          ref: ${{ steps.goatcore.outputs.ref }}
+          ref: main
           path: .goatcore
+          persist-credentials: false
           sparse-checkout: ops/goat-pod-api
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
