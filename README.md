@@ -14,6 +14,8 @@ This repo is where the pod is developed. The **content is leak-free**: self-cont
 goat-internal infrastructure, links, or credentials, so everything here is safe to read, fork,
 and build against.
 
+[Getting started](#getting-started) lists the host requirements and setup options.
+
 ## Status: what a moon-pod is today
 
 - **It is used only to learn.** A moon-pod is rung 2 of the goat learner ladder: you build one
@@ -154,7 +156,6 @@ The reference host OS is **Ubuntu 24.04 LTS**; see the host guide's
   bring-up + stand-up + verify into one interactive, re-runnable menu. On the pod host, from
   inside the repo clone:
   ```bash
-  cd zagros-moon-pod
   sudo bash moon_pod_setup.sh
   ```
   Choose **Configure inputs**; do not edit the tracked script. Setup needs `GOATNET`,
