@@ -5,46 +5,40 @@ description: Use when checking whether a running moon-pod is healthy or diagnosi
 
 # Pod verify
 
-Run the verification ladder from
+Run the verification flow from
 [docs/partner-run-guide.md](../../../docs/partner-run-guide.md) (Verify and Trouble sections)
 and route failures to the doc that owns them. The docs are the source of truth; this skill is
 the order to check things in.
 
-## First principle: silence is a verdict, not a bug
+## First principle: report what the evidence proves
 
-Publishes outside the pod's slot are **silently denied by design**. A publish that "succeeds"
-with nothing arriving, or an empty subscription, is an ACL answer before it is a debugging
-target. Check WHERE the data was published against the slot before touching any config.
+Publishes outside the slot ID are silently denied by design, but a missing catalog update is
+not proof of denial. Refused, throttled, timed-out, missing, or unreachable evidence is
+**Not verified** with the cause named. Never give a POD token operator audit access.
 
-## The ladder (in order, stop at the first failure)
+## The verification command
 
-| Step | Command | Pass looks like |
-|---|---|---|
-| 1. Mesh | `netbird status` | Connected |
-| 2. Health | `sudo GOAT_PROFILE_DIR=/var/lib/goat-moon/goat-cli goat doctor --all` | cert + router checks green |
-| 3. Containers | `sudo docker ps` | `goat-moon-zenoh-router` Up (`goat-moon-audit-sink` only with the opt-in `audit` profile) |
-| 4. Round-trip | `sudo docker stop goat-moon-zenoh-router`, then `sudo GOAT_PROFILE_DIR=/var/lib/goat-moon/goat-cli goat pub '<slot>/test/ping' --payload-file /tmp/ping` and `sudo GOAT_PROFILE_DIR=/var/lib/goat-moon/goat-cli goat flow '<slot>/test/ping' --since 5m`, then `sudo docker start goat-moon-zenoh-router` | flow's audit row: `ok — 1 event(s)` |
-| 5. Doctor timer | `cat /var/lib/goat-moon/doctor/status.json`; check its timestamp advances across 60s | fresh status, no `status.json.last-fail` |
+Run `sudo bash moon_pod_setup.sh` and choose Part 3. Preserve the overall `Verified`,
+`Not verified`, or `Failed` result and the delivery outcome: `Publish failed`, `Not delivered`,
+`Not verified`, `Local only`, or `Delivered`. The mesh passes only with the exact management
+state and peers greater than zero. Delivery baselines both counts, uses the fixed
+`<slot>/test/ping` key with a unique payload nonce through the running local router, and treats
+the catalog as aggregate slot evidence.
 
-Step 4 stops the router on purpose: the fabric allows exactly one transport per pod identity
-(the slot cert pins the session ZID), and the running router holds that transport. A pub/sub
-under the same identity while the router is connected is refused with `MAX_LINKS` — and an
-occasional success with the router up is the same collision won by luck during a router
-reconnect, so it proves nothing. The confirmation reads the audit tail (`goat flow --since`)
-rather than a live `goat sub`: the fabric does not replay past events to a subscriber, so a
-sub started after the pub exits prints nothing — and a concurrent sub under the pod identity
-is the same MAX_LINKS collision. Restarting the router after step 4 is part of the step —
-and if any command in step 4 wedges or errors, run `sudo docker start goat-moon-zenoh-router`
-FIRST, then debug; never leave the pod router stopped while investigating.
-
-A pod is "up" when all five pass. Report which step failed and what it printed; never
-summarize a failure as "network issues".
+Part 3 never stops or starts the router. Report each
+verdict and its printed cause; do not collapse them into “network issues” or “POD verified.”
 
 ## Symptom routing
 
 | Symptom | Go to |
 |---|---|
-| `zenoh open failed … reason MAX_LINKS` | your own pod router holds the identity's single fabric transport — rerun step 4 with the router stopped; if the router is already stopped, an earlier goat session is still reaping (~seconds) |
+| `zenoh open failed … reason MAX_LINKS` | a host-side `goat pub` or `goat sub` is competing with the running router for the pod identity; use the local-router client path in step 4 instead |
+| Local audit count rises but catalog count does not | local delivery worked but fabric delivery is not confirmed; retain the key and timestamp and report it to the goat-side operator |
+| `fabric router certificate name changed` | first-boot stopped before rendering. The goat-side operator confirms the new name through the trusted onboarding channel; the partner sets the confirmed `ZENOH_FABRIC_CERT_CN`, re-runs, and verifies the restart |
+| New router config was rejected; previous config is running | service was rolled back but the run failed. Check profile inputs, retain the displayed logs, correct the cause, and re-run |
+| Rollback refused after an identity change | leave the router stopped. The goat-side operator confirms the intended POD and fabric identities; correct the bundle or profile and re-run. Never restore the saved file by hand |
+| Delivery is `Not verified` | follow the printed next step; share the cause and UTC test time if it persists |
+| Delivery is `Local only` | share the printed key, nonce, and UTC test time; do not infer an ACL denial |
 | Publish vanishes / sub receives nothing inside the slot | [docs/router-config.md](../../../docs/router-config.md), ACL troubleshooting ladder |
 | Doctor router check fails | run-guide Trouble: mesh up? bundle expired? (`goat profile show`) |
 | Image pull failure | `tests/check-images-public.sh` from the repo root; egress problem if it fails |
@@ -54,6 +48,6 @@ summarize a failure as "network issues".
 
 ## Rules
 
-- Distinguish "no data" from "no access": the fabric refuses silently, so an empty result
-  needs the ACL question answered before any debugging.
+- Distinguish “Not verified” from “denied”; the catalog count is aggregate slot evidence, not a
+  per-message receipt.
 - Never "fix" a denial by publishing under a different namespace; the slot is the contract.

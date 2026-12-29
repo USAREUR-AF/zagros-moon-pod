@@ -1,12 +1,32 @@
 # zagros-moon-pod
 
-The **moon-pod** — the minimal, partner-custodial software bundle that lets a partner
-organisation share data **bidirectionally and securely** with a goat data fabric, running on
-**their own hardware, in their facility, under their custody and transparency**.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/moon-pod-dark.svg">
+  <img src="docs/figures/moon-pod-light.svg" width="760" alt="On a host you run, your applications publish and subscribe through a Zenoh router with mTLS that may write only your slot, watched by an observe-only audit-sink; the router publishes your slot to the zagros sandbox fabric and receives your inbound prefix over a WireGuard mesh, while the environment owner mints the slot, identity and setup key and controls what data may leave the pod.">
+</picture>
 
-This repo is where the pod is developed with the partners who run it. The **content is
-leak-free**: self-contained, with no goat-internal infrastructure, links, or credentials, so
-everything here is safe to read, fork, and build against.
+The **moon-pod** — a minimal software bundle that joins a goat data fabric from a host its
+operator runs, and exchanges data with it in both directions. Read
+[Status](#status-what-a-moon-pod-is-today) first: it says what a moon-pod is used for today and
+what it does not give you.
+
+This repo is where the pod is developed. The **content is leak-free**: self-contained, with no
+goat-internal infrastructure, links, or credentials, so everything here is safe to read, fork,
+and build against.
+
+[Getting started](#getting-started) lists the host requirements and setup options.
+
+## Status: what a moon-pod is today
+
+- **It is used only to learn.** A moon-pod is rung 2 of the goat learner ladder: you build one
+  and join a goatnet with it. It is not in operational use.
+- **It is not a sovereignty guarantee.** A pod joins an environment someone else runs, and that
+  environment's owner controls enrolment, the access rules, and what data may leave the pod.
+- **It could become a real capability on one condition:** the pod's operator treats the
+  environment owner as trusted, and as the authority over the pod's ability to move data outside
+  the pod.
+- **A party that needs sovereignty runs its own environment** and federates with others across a
+  boundary. That is a different thing from a moon-pod.
 
 ## In plain language — what this is and what it's for
 
@@ -16,26 +36,23 @@ custom integration.
 
 Think of it as a **sealed, two-way mailbox** both sides understand:
 
-- **You run it on your own hardware, in your own facility, on your own power.** You have full
-  custody and transparency — the code is Apache-2.0, yours to read, log, and fork. That's the sovereignty promise: nobody puts a black box on your
-  network or pulls your data into someone else's cloud.
+- **You run it on your own hardware.** The code is Apache-2.0, yours to read, log, and fork.
+  Running the box is not the same as controlling what it exchanges: see [Status](#status-what-a-moon-pod-is-today).
 - **It speaks goat's language.** Even though it lives on your side, it is built to the fabric's
   security rules (identity, encryption, access control), so when data crosses, both sides trust
   the pipe.
 - **Data flows both ways.** You publish under your own namespace; the fabric sends you data on
-  your inbound prefix when the relationship is bilateral (`release/goat/**` is the production
-  convention; on the zagros sandbox the inbound prefix falls back to your own slot until a
-  bilateral grant exists).
+  your inbound prefix when the relationship is bilateral (`release/goat/**` is the prefix a
+  bilateral grant uses; on the zagros sandbox the inbound prefix falls back to your own slot until
+  such a grant exists).
 - **Everything that crosses is observed** on your side — the v0 audit-sink subscribes to your
   namespace and exposes metrics (observe-only). A durable local log on your encrypted volume is
   the documented follow-up; until then, retention is a step you own (partner-contract req 4).
 
-**What it's for:** a partner has data the fabric wants (sensor feeds, analytics, a data
-product) — or needs data the fabric has. The moon-pod makes that **turnkey**: stand up the pod,
-get granted a topic, declare it, and data flows securely in hours instead of a procurement
-cycle.
+**What it's for today:** learning how a pod joins a goatnet and exchanges data with it. Stand
+up the pod, get granted a topic, declare it, and publish and subscribe on the zagros sandbox.
 
-The contract the pod meets at the boundary — the seven requirements, the sovereignty floor, and
+The contract the pod meets at the boundary — the seven requirements, the custody floor, and
 how the goat side receives a pod's data — is documented self-contained in
 [`docs/partner-contract.md`](docs/partner-contract.md).
 
@@ -59,7 +76,7 @@ profile + the signed bundle. See [`docs/zagros-vs-production.md`](docs/zagros-vs
 
 The full moon-pod spec defines six pieces (network client, Zenoh router, translation engine,
 local IdP, audit sink, operator web UI). This bundle ships the **minimal core that moves data
-both ways securely and stays partner-custodial**, and defers the productization layers.
+both ways securely**, and defers the productization layers.
 
 | Piece | Here | Deferred |
 |---|---|---|
@@ -108,6 +125,7 @@ zagros-moon-pod/
 │   ├── partner-contract.md         the seven requirements + Tier-2 ingress (self-contained)
 │   ├── architecture.md             bundle shape + data flow
 │   ├── router-config.md            the Zenoh router config: example, structure, create/manage/use
+│   ├── devices-behind-a-pod.md     how devices behind the pod are identified; the interim key convention
 │   ├── pod-host-bringup.md         blank hardware -> pod-ready host (Pi 5 worked example)
 │   ├── partner-run-guide.md        run the pod you were handed; enroll; declare; smoke-test
 │   ├── goat-client-v02-contract.md mesh-daemon contract (production mesh path)
@@ -131,22 +149,37 @@ zagros-moon-pod/
 
 ## Getting started
 
+The reference host OS is **Ubuntu 24.04 LTS**; see the host guide's
+[reference-host section](docs/pod-host-bringup.md#reference-host-os).
+
 - **Fastest path — the all-in-one setup script:** [`moon_pod_setup.sh`](moon_pod_setup.sh) merges
   bring-up + stand-up + verify into one interactive, re-runnable menu. On the pod host, from
   inside the repo clone:
   ```bash
-  cd zagros-moon-pod
   sudo bash moon_pod_setup.sh
   ```
-  Set `GOATNET`, `NETBIRD_MANAGEMENT_URL`, `PARTNER_NAMESPACE`, and `POD_ID` from your welcome
-  package, in the `CONFIG` block near the top of the file or as env vars, before running; then
-  pick Part 1, 2, or 3 from the menu — nothing runs until you confirm. Part 2 adds your goatnet's CA root to the
-  pod's trust store — the `<prefix>-goat-cli-ca.pem` in your bundle tarball, or a root file you name in `CA_ROOT_PEM`
-  (`goat` ships with no goatnet built in, so your bundle cannot be verified without it). It adds the root only
-  after its fingerprint matches the one the goat side gave you: you confirm it at the prompt, or set
-  `EXPECTED_CA_FINGERPRINT`. See the run guide's "Trust your goatnet's CA root". Pass `NETBIRD_SETUP_KEY` as an env var only; never write a real key into the
-  file, since the file is what gets shared and committed. Prefer the docs below if you want the full explanation
-  behind each step, or are troubleshooting a specific stage.
+  Choose **Configure inputs**; do not edit the tracked script. Setup needs `GOATNET`,
+  `NETBIRD_MANAGEMENT_URL`, the single-use `NETBIRD_SETUP_KEY`, `PARTNER_NAMESPACE` (the slot
+  ID), `POD_ID`, the signed join bundle, `CA_ROOT_PEM` (or the `.pem` in the tarball), and
+  `EXPECTED_CA_FINGERPRINT` delivered separately from the CA root. The goat side supplies those
+  values and the `goat` binary plus checksum. The partner supplies the host, Docker, and encrypted
+  state volume in Part 1. Then pick Part 1, 2, or 3 — nothing runs until you confirm.
+  Part 1 installs NetBird but never joins the mesh or spends the key. It uses a `goat` binary
+  copied beside the script, or downloads one only when the host is already on a ready mesh.
+  Part 2 validates every input before it spends the setup key. It adds your goatnet's CA root
+  to the pod's trust store, verifies the bundle in a throwaway profile, and only then joins the
+  mesh. An installed, unchanged bundle is not verified again; its installed certificate is
+  checked against the slot ID instead. The root is the `<prefix>-goat-cli-ca.pem` in your bundle
+  tarball, or a public-key file
+  named by `CA_ROOT_PEM`. `EXPECTED_CA_FINGERPRINT` is required unless the POD already trusts a
+  CA root, and must match the value the goat side supplied separately. A prompted setup key is
+  passed through a protected file on the
+  encrypted state volume, never a command argument; a supplied protected file is used directly.
+  Part 3 reports `Verified`, `Not verified`, or `Failed`. Its delivery row is `Publish failed`,
+  `Not delivered`, `Not verified`, `Local only`, or `Delivered`; it publishes through the running
+  router and never requests operator audit access. See the run
+  guide's required-input checklist. Prefer the docs below for the full explanation
+  behind each step or when troubleshooting a specific stage.
 - **Starting from bare hardware:** [`docs/pod-host-bringup.md`](docs/pod-host-bringup.md) — blank
   machine to pod-ready host (Raspberry Pi 5 worked example), then the run guide.
 - **Running a pod you were handed:** [`docs/partner-run-guide.md`](docs/partner-run-guide.md).
@@ -159,6 +192,8 @@ zagros-moon-pod/
   `quic/:7448` instead of `tls/:7447` (one line different); QUIC helps a lossy/mobile edge.
 - **How Quality of Service protects what matters:** [`docs/quality-of-service.md`](docs/quality-of-service.md) —
   the lanes, the honest health gauge, and what you do as a producer to fit the model.
+- **Devices behind this pod:** [`docs/devices-behind-a-pod.md`](docs/devices-behind-a-pod.md) — they publish as the
+  pod today; do not hand-edit the pod's ACL; the interim `<pod-slot>/routed/<source-slot>/` key convention.
 - **Understanding the router config:** [`docs/router-config.md`](docs/router-config.md) — a worked
   example of the rendered `config.json5`, what each section does, and how it's created/managed/used.
 - **Understanding the boundary contract:** [`docs/partner-contract.md`](docs/partner-contract.md).
@@ -167,23 +202,24 @@ zagros-moon-pod/
   why, [`docs/spire-federation-overlay.md`](docs/spire-federation-overlay.md) for the runnable
   overlay (not first-boot-wired; manual bring-up).
 - **Choosing what to prove out (focus areas):** [`docs/proof-out-tracks.md`](docs/proof-out-tracks.md) —
-  candidate tracks (sovereign sharing, QoS, time hygiene, releasability/graduated trust,
-  operational use, identity/access), each with why it matters + crawl→walk→run work.
+  candidate tracks to learn on the sandbox (two-way sharing, QoS, time hygiene,
+  releasability/graduated trust, operational use, identity/access), each with why it matters +
+  crawl→walk→run work.
 - **Co-developing this repo:** [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 Working in [Claude Code](https://claude.com/claude-code)? The clone ships skills under
 `.claude/skills/` that drive the bring-up, standup, and verification docs interactively.
 
-Verification status (clean checkout, 2026-08-30): `tests/check-images-public.sh`
-ran green - every pinned pod image is anonymously pullable. The pod bring-up
-itself is unverified here; it needs the welcome package (enrollment quota,
-namespace, setup key) and a pod host.
+Verification status: CI runs the public-image guard, catalog-helper tests, setup regression,
+first-boot identity staging, stubbed setup paths, and shellcheck baselines. These tests use no
+live credentials. Real POD-token catalog evidence and full zagros acceptance remain explicitly
+open until a partner runs the live procedure in the run guide.
 
 ## Contributing
 
-Keep it leak-free. This bundle is partner-custodial, so nothing goat-internal —
-hostnames, credentials, RIDs, or infrastructure references — belongs in it; that
-guarantee is what lets a partner read and build against the pod. The standup and
+Keep it leak-free. This bundle runs on a host its operator controls and is read by anyone, so
+nothing goat-internal — hostnames, credentials, RIDs, or infrastructure references — belongs in
+it; keeping it leak-free is what lets anyone read and build against the pod. The standup and
 verification motions are captured as runnable skills under `.claude/skills/`
 (`pod-standup`, `pod-verify`, `pod-host-bringup`); prefer them over
 reimplementing the equivalent shell. `shellcheck -x` scripts you touch.
