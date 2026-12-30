@@ -38,6 +38,10 @@ printf '%s\n' "$*" >> "${STUB_GOAT_CALLS:?}"
 case "${1:-} ${2:-}" in
   "ca ls") printf '{"count":%s}\n' "${STUB_CA_COUNT:-1}" ;;
   "profile init"|"profile rotate")
+    if [ "${STUB_BAD_SIGNATURE:-0}" = 1 ]; then
+      echo 'E_BUNDLE_INVALID: signature verification failed' >&2
+      exit 1
+    fi
     if [ "${STUB_INIT_FAILS:-0}" = 1 ]; then
       echo 'E_BUNDLE_INVALID: bundle activation deadline (unix=1) passed at now=2 — operator must reissue' >&2
       exit 1
@@ -59,17 +63,15 @@ cert_cn="${STUB_CERT_CN:-slot-a}"
 case "$*" in
   *contexts/default/mtls.cert.pem*) cert_cn="${STUB_DEFAULT_CERT_CN:-$cert_cn}" ;;
 esac
+case "$*" in
+  */state/goat-cli/contexts/*) cert_cn="${STUB_LIVE_CN:-$cert_cn}" ;;
+esac
 case " $* " in
   *" s_client "*)
     printf '%s\n' '-----BEGIN CERTIFICATE-----' 'fixture' \
         '-----END CERTIFICATE-----' 'Verify return code: 0 (ok)' ;;
-  *" -nameopt RFC2253 "*)
-    if [ "${STUB_NO_CN:-0}" = 1 ]; then
-      printf 'subject=O=example\n'
-    else
-      printf 'subject=CN=%s\n' "$cert_cn"
-    fi ;;
   *" -in "*)
+    [ "${STUB_NO_CN:-0}" != 1 ] || exit 0
     printf '    CN = %s\n' "$cert_cn" ;;
   *)
     printf '    CN = %s\n' "${STUB_FABRIC_CERT_CN:-fabric-router}" ;;
@@ -89,6 +91,9 @@ cp "$src" "$dst"
 EOF
 cat > "$BIN/envsubst" <<'EOF'
 #!/usr/bin/env bash
+if [ -n "${STUB_RENDER_INPUTS:-}" ] && [[ "$1" == *'POD_CERT_CN'* ]]; then
+    printf '%s\n' "$POD_CERT_CN" "$PARTNER_NAMESPACE" > "$STUB_RENDER_INPUTS"
+fi
 cat
 EOF
 cat > "$BIN/docker" <<'EOF'
@@ -119,7 +124,7 @@ export STUB_CHOWN_CALLS="$WORK/chown-calls"
 write_profile() {
     cat > "$REPO/profiles/test/profile.env" <<EOF
 POD_STATE_DIR=$WORK/state
-PARTNER_NAMESPACE=slot-a
+PARTNER_NAMESPACE=${2:-slot-a}
 POD_ID=test-pod
 VERIFY_CERT_SLOT_BINDING=$1
 GOAT_CLIENT_MODE=netbird-only
@@ -155,7 +160,7 @@ status=$?
 set -e
 [ "$status" -eq 0 ] \
     || { echo "FAIL: first full run exited $status" >&2; exit 1; }
-if find "$WORK/state" -maxdepth 1 -name '.bundle-preflight.*' -print | grep -q .; then
+if [ -n "$(find "$WORK/state" -maxdepth 1 -name '.bundle-preflight.*' -print -quit)" ]; then
     echo "FAIL: first-boot left a pre-flight profile with key copies" >&2
     exit 1
 fi
@@ -199,6 +204,49 @@ if awk -v work="$WORK" 'length > 80 && index($0, work) == 0 {found=1} END {exit 
     echo 'FAIL: identity-only first-boot output exceeded 80 columns' >&2
     exit 1
 fi
+
+# A generation changes the router subject, never the assigned write namespace.
+slot=0123456789abcdef0123456789abcdef
+write_profile 1 "$slot"
+check_leaf() {
+    local cn="$1" expected="$2" result=0
+    PATH="$BIN:$PATH" STUB_GOAT_CALLS="$WORK/goat-calls" STUB_CERT_CN="$cn" \
+        IDENTITY_PREFLIGHT_ONLY=1 bash "$REPO/host/first-boot.sh" test "$WORK/bundle.cbor" \
+        > "$WORK/leaf.out" 2>&1 || result=$?
+    [ "$result" -eq "$expected" ] \
+        || { echo "FAIL: $cn exited $result, expected $expected" >&2; exit 1; }
+}
+check_leaf "$slot.g1" 0
+check_leaf "$slot.g123456789012345678" 0
+check_leaf "$slot" 0
+check_leaf "$slot.g1"$'\n    CN = other' 2
+for cn in "$slot.g" "$slot.g0" "$slot.g01" "$slot.g-1" "$slot.g1.g2" \
+    "$slot.g1234567890123456789" "$slot.G1" "$slot-g1" "f${slot:1}.g1"; do
+    check_leaf "$cn" 2
+done
+STUB_BAD_SIGNATURE=1 check_leaf "$slot.g1" 1
+grep -q 'signature verification failed' "$WORK/leaf.out"
+[ ! -e "$WORK/state/goat-cli/.bundle.sha256" ]
+# A different generation of the same slot must never replace the verified router subject.
+status=0
+PATH="$BIN:$PATH" STUB_GOAT_CALLS="$WORK/goat-calls" STUB_CERT_CN="$slot.g1" \
+    STUB_LIVE_CN="$slot.g2" STUB_RENDER_INPUTS="$WORK/render-inputs" \
+    bash "$REPO/host/first-boot.sh" test "$WORK/bundle.cbor" > "$WORK/swapped.out" 2>&1 || status=$?
+[ "$status" -eq 2 ]
+grep -q 'differs from the verified identity' "$WORK/swapped.out"
+if [ -e "$WORK/state/goat-cli/.bundle.sha256" ] || [ -e "$WORK/render-inputs" ]; then
+    echo "FAIL: a swapped generation reached install or render" >&2
+    exit 1
+fi
+PATH="$BIN:$PATH" STUB_GOAT_CALLS="$WORK/goat-calls" STUB_CERT_CN="$slot.g1" \
+    STUB_SYSTEMCTL_CALLS="$WORK/systemctl-calls" STUB_RENDER_INPUTS="$WORK/render-inputs" \
+    bash "$REPO/host/first-boot.sh" test "$WORK/bundle.cbor" > "$WORK/issued.out" 2>&1
+printf '%s\n' "$slot.g1" "$slot" | cmp - "$WORK/render-inputs"
+STUB_INIT_FAILS=1 check_leaf "$slot.g1" 0
+grep -q 'bundle already installed' "$WORK/leaf.out"
+STUB_INIT_FAILS=1 check_leaf "f${slot:1}.g1" 2
+write_profile 1
+check_leaf slot-a.g1 2
 
 write_installed_profile
 : > "$WORK/goat-calls"
@@ -336,10 +384,9 @@ grep -q '^enable --now goat-doctor.timer$' "$WORK/systemctl-calls" \
 expected_chown="root:65532 $WORK/state/zenoh/tls/pod-cert.pem $WORK/state/zenoh/tls/pod-key.pem $WORK/state/zenoh/tls/ca-roots.pem"
 [ "$(cat "$STUB_CHOWN_CALLS")" = "$expected_chown" ] \
     || { echo "FAIL: full run did not limit ownership changes to its TLS files" >&2; exit 1; }
-if find /etc/systemd/system -maxdepth 1 \
+if [ -n "$(find /etc/systemd/system -maxdepth 1 \
         \( -name goat-doctor.service -o -name goat-doctor.timer \
-        -o -name goat-clientd.service \) -newer "$WORK/bundle.cbor" -print \
-        2>/dev/null | grep -q .; then
+        -o -name goat-clientd.service \) -newer "$WORK/bundle.cbor" -print -quit 2>/dev/null)" ]; then
     echo "FAIL: full run wrote a system unit outside the test directory" >&2
     exit 1
 fi

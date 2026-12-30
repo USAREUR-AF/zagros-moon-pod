@@ -64,8 +64,8 @@ here is calibrated against the zagros sandbox fabric:
 - **Enrollment** mints everything in one act: your organisation's custodian runs
   `goat machine enroll` against a goat-seeded quota, which mints the slot, the mTLS identity,
   and a single-use NetBird setup-key (no silent control plane on the sandbox).
-- **Zenoh identity** is the per-uuid **slot** that enrollment mints — your cert CN, your portal
-  prefix, and your write namespace are all that slot anchor (a UUID, not a human-readable name).
+- **Zenoh identity** uses the full certificate common name (CN), including the generation
+  suffix when present. Your portal prefix and write namespace use the bare slot ID.
 - **Write namespace** is your slot (`<slot_id>/**`). A publish outside your slot is silently
   denied — declare and publish only within it.
 

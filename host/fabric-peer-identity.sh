@@ -4,7 +4,18 @@
 certificate_cn() {
   openssl x509 -in "$1" -noout -subject -nameopt sep_multiline 2>/dev/null \
     | sed -n 's/^[[:space:]]*CN[[:space:]]*=[[:space:]]*//p' \
-    | head -1
+    | awk 'NR == 1 { cn = $0 } END { if (NR != 1 || !length(cn)) exit 1; print cn }'
+}
+
+# A slot generation is part of the signed router identity, never the write prefix.
+# Match the GOAT CLI's anchor_of_leaf_cn grammar only for 32-digit hex slots.
+certificate_matches_slot() {
+  local cn="$1" slot="$2" LC_ALL=C
+  if [[ "$cn" =~ ^([0-9a-f]{32})\.g[1-9][0-9]{0,17}$ ]]; then
+    [ "${BASH_REMATCH[1]}" = "$slot" ]
+  else
+    [ "$cn" = "$slot" ]
+  fi
 }
 
 safe_certificate_cn() {
