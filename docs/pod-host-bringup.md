@@ -46,6 +46,9 @@ The hostname should be the POD ID assigned at onboarding (the name on your
 
 ## Part 1 — any Linux host
 
+On the OnLogic FR201, complete [eMMC encryption and LAN 1 recovery](fr201-recovery.md)
+before you create the pod state volume.
+
 Commands below are for Debian/Ubuntu. On another distro, substitute your package manager; the
 requirement is the tool, not the package name.
 

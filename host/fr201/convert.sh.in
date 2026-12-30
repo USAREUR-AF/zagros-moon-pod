@@ -1,0 +1,144 @@
+#!/bin/sh
+# Rendered for one eMMC. Run only from its Dropbear initramfs, with a TTY.
+set -eu
+export LC_ALL=C
+ROOT_PART=/dev/@DISK@p2
+SYS=/sys/class/block/@DISK@p2
+MAP=/dev/mapper/fr201-check
+LUKS_ID=@LUKS@
+
+stop() { echo "STOP: $*" >&2; exit 1; }
+verify_boot_files() {
+    (cd "$1" && sha256sum -c - <<'FILES'
+@BOOT_DIGESTS@
+FILES
+    )
+}
+check_lan() {
+    nic=/sys/class/net/@NIC@
+    driver=$(busybox readlink "$nic/device/driver") || stop "Missing LAN 1 driver"
+    [ "${driver##*/}" = bcmgenet ] && [ "$(cat "$nic/carrier")" = 1 ] ||
+        stop "Early LAN 1 does not match the staged interface"
+}
+check_activation() {
+    firmware=/dev/@DISK@p1
+    target=/run/fr201-conversion
+    [ -b "$firmware" ] && [ ! -L "$firmware" ] || stop "Missing firmware partition"
+    expected=$(awk -F: '{printf "%x:%x", $1, $2}' /sys/class/block/@DISK@p1/dev)
+    [ "$(busybox stat -c '%t:%T' "$firmware")" = "$expected" ] || stop "Wrong firmware device"
+    mount -t vfat -o ro,nosuid,nodev,noexec "$firmware" "$target" || stop "Cannot check normal boot"
+    valid=false
+    if verify_boot_files "$target"; then valid=true; fi
+    umount "$target" || stop "Firmware still mounted"
+    [ "$valid" = true ] || stop "Normal encrypted boot configuration missing or changed"
+}
+confirm() {
+    printf 'Type %s to continue: ' "$1"
+    read -r answer
+    [ "$answer" = "$1" ] || stop "Cancelled"
+}
+bound() {
+    [ -b "$ROOT_PART" ] && [ ! -L "$ROOT_PART" ] || stop "Missing eMMC partition"
+    dev=$(cat "$SYS/dev")
+    expected=$(echo "$dev" | awk -F: 'NF==2 && /^[0-9]+:[0-9]+$/ {printf "%x:%x", $1, $2}')
+    actual=$(busybox stat -c '%t:%T' "$ROOT_PART") || stop "Cannot identify block node"
+    [ -n "$expected" ] && [ "$actual" = "$expected" ] || stop "Block node mismatch"
+    [ "$(cat /sys/class/block/@DISK@/device/type)" = MMC ] &&
+        [ "$(cat /sys/class/block/@DISK@/removable)" = 0 ] || stop "Expected non-removable eMMC"
+    [ "$(cat /sys/class/block/@DISK@/device/cid)" = '@CID@' ] || stop "Wrong eMMC"
+    [ "$(cat "$SYS/start")" = '@START@' ] && [ "$(cat "$SYS/size")" = '@SIZE@' ] ||
+        stop "Partition geometry changed"
+}
+idle() {
+    bound
+    holders=$(ls -A "$SYS/holders") || stop "Cannot check device holders"
+    [ -z "$holders" ] || stop "Partition in use"
+    for process in /proc/[0-9]*/comm; do
+        if [ -r "$process" ]; then
+            case "$(cat "$process")" in
+                cryptsetup|cryptroot|cryptroot-unloc*|askpass|mount|resize2fs|e2fsck)
+                    stop "Wait for disk activity to stop before conversion" ;;
+            esac
+        fi
+    done
+    mounted=$(awk -v dev="$dev" '$3 == dev {print $5}' /proc/self/mountinfo)
+    [ -z "$mounted" ] && [ ! -e "$MAP" ] && [ ! -e /dev/mapper/rootfs ] ||
+        stop "Partition or mapper in use"
+}
+identity() {
+    cryptsetup isLuks --type luks2 "$ROOT_PART" || stop "LUKS2 not confirmed"
+    [ "$(cryptsetup luksUUID "$ROOT_PART")" = "$LUKS_ID" ] || stop "Wrong LUKS2 identity"
+}
+inspect_ext4() {
+    info=$(dumpe2fs -h "$1" 2>/dev/null) || stop "Cannot inspect ext4"
+    [ "$(echo "$info" | awk '/^Filesystem UUID:/ {print $3}')" = '@UUID@' ] ||
+        stop "Unexpected ext4 identity"
+}
+check_fs() {
+    e2fsck -pf "$1" || [ "$?" = 1 ] || stop "Filesystem needs manual recovery"
+}
+[ -t 0 ] && [ -t 1 ] && [ -d /scripts/local-top ] && [ -f /conf/initramfs.conf ] ||
+    stop "Run in the FR201 early boot SSH session"
+grep -Eq '(^| )root=/dev/mapper/rootfs( |$)' /proc/cmdline || stop "Unexpected boot target"
+printf '\000\000\000\001' | cmp - /proc/device-tree/chosen/bootloader/tryboot ||
+    stop "Expected firmware trial boot"
+grep -Eq '(^| )cryptopts=( |$)' /proc/cmdline && [ ! -s /cryptroot/crypttab ] ||
+    stop "Expected the one-time maintenance command line with no unlock pending"
+mkdir /run/fr201-conversion || stop "Conversion already active. Inspect before recovery."
+trap 'rmdir /run/fr201-conversion' EXIT
+idle
+check_activation
+case "$1" in
+  encrypt)
+    if cryptsetup isLuks "$ROOT_PART"; then stop "Existing LUKS header. Inspect before resume."; fi
+    inspect_ext4 "$ROOT_PART"
+    check_lan
+    echo "Verified eMMC target: $ROOT_PART"
+    confirm 'ENCRYPT-@DISK@p2'
+    check_lan
+    idle
+    check_activation
+    inspect_ext4 "$ROOT_PART"
+    check_fs "$ROOT_PART"
+    idle
+    resize2fs -M "$ROOT_PART"
+    inspect_ext4 "$ROOT_PART"
+    blocks=$(echo "$info" | awk '/^Block count:/ {print $3}')
+    bytes=$(echo "$info" | awk '/^Block size:/ {print $3}')
+    [ "$blocks" -gt 0 ] && [ "$bytes" -gt 0 ] &&
+        [ "$((blocks * bytes + 16777216))" -le "$((512 * @SIZE@))" ] ||
+        stop "Insufficient space for LUKS2"
+    idle
+@GOAT_REENCRYPT@
+    ;;
+  resume)
+    identity
+    header=$(cryptsetup luksDump "$ROOT_PART")
+    echo "$header" | grep -q 'online-reencrypt' || stop "No active conversion"
+    confirm 'RESUME-@DISK@p2'
+    idle
+    identity
+    cryptsetup reencrypt --resume-only "$ROOT_PART"
+    ;;
+  finish)
+    identity
+    confirm 'FINISH-@DISK@p2' ;;
+  *) stop "Choose encrypt, resume or finish" ;;
+esac
+identity
+header=$(cryptsetup luksDump "$ROOT_PART")
+if echo "$header" | grep -q 'online-reencrypt'; then stop "Resume required"; fi
+idle
+cryptsetup open "$ROOT_PART" fr201-check
+trap 'cryptsetup close fr201-check && rmdir /run/fr201-conversion' EXIT
+inspect_ext4 "$MAP"
+bound
+check_fs "$MAP"
+bound
+resize2fs "$MAP"
+bound
+check_fs "$MAP"
+sync
+cryptsetup close fr201-check
+trap 'rmdir /run/fr201-conversion' EXIT
+echo "eMMC conversion complete. Wait for authorization before restarting."
