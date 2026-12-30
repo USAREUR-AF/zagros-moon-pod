@@ -11,6 +11,8 @@ Two parts:
 2. **Worked example: Raspberry Pi 5** — flashing, first boot, and finding the machine on the
    wire, in enough detail to repeat without guesswork.
 
+For an [OnLogic Factor 201](fr201.md), use its eMMC and LAN 1 procedure before Part 1.
+
 If your host already runs Linux and you administer it comfortably, skip the worked example.
 
 ## Reference host OS
