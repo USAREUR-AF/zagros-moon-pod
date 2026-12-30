@@ -23,12 +23,18 @@ without echoing it.
 `POD_ID` is the host name NetBird registers for this POD: 1-59 lowercase letters, digits, or
 hyphens, starting and ending with a letter or digit.
 
-The bundle exists because a machine was enrolled: your organisation's custodian runs
-`goat machine enroll <handle> --node-class <class>` against the enrollment quota the goat side
-seeded at onboarding, and the enrollment mints the slot, the mTLS identity, and a single-use
-mesh setup key in one act. The handle is the machine's name; keep the host's hostname equal to
-it. A setup key that lapsed before the machine joined is re-minted quota-neutrally with
-`goat machine mesh-key <handle>`; the machine does not need re-enrolling.
+Your custodian [enrolls the base pod](goat-side-enrollment.md#enroll-the-pod)
+with `--node-class POD` under the quota from onboarding. Enrollment creates the
+slot and the mTLS identity. You also need a single-use mesh setup key.
+
+Use the machine handle for both the hostname and `POD_ID`. After the host joins
+NetBird, an operator can [find the pod by handle](goat-side-enrollment.md#find-the-pod-by-handle)
+in the scoped `POD` group.
+
+If the setup key expires before the host joins, ask your custodian for a new key.
+The custodian can run `goat machine mesh-key <handle>` without another enrollment
+or an extra quota charge. For an exercise, include the original
+`--exercise <name>` again.
 
 > Treat the bundle as a secret in transit. It activates on first use and expires; if it lapses,
 > ask for a fresh one.
