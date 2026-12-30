@@ -158,23 +158,23 @@ first_boot_cleanup() {
 }
 trap first_boot_cleanup EXIT
 
+VERIFIED_POD_CN=""
 check_slot_binding() {
   local cert_path="$1" cert_cn
   if [ "${VERIFY_CERT_SLOT_BINDING}" = "1" ]; then
-    cert_cn="$(openssl x509 -in "${cert_path}" -noout -subject -nameopt RFC2253 \
-      | sed -n 's/^subject=.*CN=\([^,]*\).*$/\1/p')"
-    [ -n "${cert_cn}" ] || {
+    cert_cn="$(certificate_cn "${cert_path}")" || {
       echo "could not read a common name from the certificate:"
       echo "    ${cert_path}"
       return 2
     }
-    if [ "${cert_cn}" != "${PARTNER_NAMESPACE}" ]; then
+    if ! certificate_matches_slot "${cert_cn}" "${PARTNER_NAMESPACE}"; then
       echo "certificate identity does not match the configured slot ID — refusing to install"
       echo "    certificate CN: ${cert_cn}"
       echo "    slot ID:        ${PARTNER_NAMESPACE}"
       echo "Use the bundle and slot ID from the same onboarding package. The live profile and services were not changed."
       return 2
     fi
+    VERIFIED_POD_CN="$cert_cn"
     echo "    certificate identity matches slot ID: ${PARTNER_NAMESPACE}"
   else
     echo "    certificate/slot identity binding was not checked (profile setting is off)"
@@ -235,19 +235,25 @@ fi
 if [ ! -f "${LIVE_CTX_DIR}/mtls.cert.pem" ]; then
   require_ca_root "${GOAT_PROFILE_DIR}" || exit $?
   GOAT_PROFILE_DIR="${GOAT_PROFILE_DIR}" goat profile init "${BUNDLE}"
-  echo "${BUNDLE_SHA}" > "${BUNDLE_SHA_FILE}"
 elif [ "${BUNDLE_INSTALLED}" = "1" ]; then
   echo "    profile present and bundle unchanged — skipping init/rotate (re-render only)"
 else
   echo "    profile already present, verified new bundle — rotating (preserves prior at .bak/)"
   require_ca_root "${GOAT_PROFILE_DIR}" || exit $?
   GOAT_PROFILE_DIR="${GOAT_PROFILE_DIR}" goat profile rotate "${BUNDLE}"
-  echo "${BUNDLE_SHA}" > "${BUNDLE_SHA_FILE}"
 fi
 CTX_DIR="$(active_context_dir "${GOAT_PROFILE_DIR}")" || exit 2
 CERT_PATH="${CTX_DIR}/mtls.cert.pem"
 [ -f "${CERT_PATH}" ] \
   || { echo "goat profile install did not produce active mtls.cert.pem under ${GOAT_PROFILE_DIR}"; exit 1; }
+POD_CERT_CN="$(certificate_cn "$CERT_PATH")" || POD_CERT_CN=""
+if [ "$VERIFY_CERT_SLOT_BINDING" = 1 ] && [ "$POD_CERT_CN" != "$VERIFIED_POD_CN" ]; then
+  echo "The installed certificate name differs from the verified identity." >&2
+  exit 2
+fi
+if [ "$BUNDLE_INSTALLED" != 1 ]; then
+  echo "$BUNDLE_SHA" > "$BUNDLE_SHA_FILE"
+fi
 
 # --- [2/6] Lay the pod's Zenoh mTLS material from the goat-cli-extracted certs -------------------
 echo "==> [2/6] laying Zenoh mTLS certs from the goat-cli profile"
@@ -321,7 +327,6 @@ else
   exit 1
 fi
 
-POD_CERT_CN="$(certificate_cn "${CTX_DIR}/mtls.cert.pem")" || POD_CERT_CN=""
 POD_ROUTER_ZID="$(derive_pod_router_zid "${POD_CERT_CN}")" || {
   echo "pod router ID derivation failed: expected 1-32 lowercase hex characters" >&2
   echo "with no leading zero. Goat-side operator: inspect the pod certificate CN." >&2

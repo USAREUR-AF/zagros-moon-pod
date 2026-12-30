@@ -48,8 +48,9 @@ in this flow is re-runnable; this is the step to be slow on.
    never reads. Require `EXPECTED_CA_FINGERPRINT` to match the value supplied separately unless
    the POD already trusts a CA root.
 3. Run `sudo IDENTITY_PREFLIGHT_ONLY=1 ./host/first-boot.sh zagros-local
-   /path/to/<handle>.cbor`. It verifies the signed bundle and requires the certificate CN to
-   equal the slot ID without starting services, changing live state, or spending the mesh key. An
+   /path/to/<handle>.cbor`. It verifies the signed bundle and checks the slot in the certificate
+   CN. Keep any generation suffix in the ACL and out of the write namespace.
+   This check starts no services and leaves the mesh key and live profile unchanged. An
    installed, unchanged bundle is not verified again; its installed certificate is checked
    against the slot ID instead.
 4. Mesh join is the single-use step. Use `--hostname <POD_ID>` and a mode-0600 setup-key file

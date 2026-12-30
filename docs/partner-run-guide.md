@@ -75,10 +75,14 @@ $EDITOR profiles/zagros-local/profile.env
 #   VERIFY_CERT_SLOT_BINDING=1              # add this when upgrading an older zagros-local copy
 ```
 
-The value is the slot ID from your onboarding response; your cert's CN already carries the same
-value and arrives in the bundle, so there is nothing else to copy. `first-boot.sh` refuses to run
-with `PARTNER_NAMESPACE` unset, so a forgotten fill fails immediately rather than half-standing
-the pod up.
+Set `PARTNER_NAMESPACE` to the slot ID from your onboarding response. Keep the generation
+suffix out of this field. For example, a certificate with the common name (CN)
+`0123456789abcdef0123456789abcdef.g1` belongs to slot `0123456789abcdef0123456789abcdef`.
+
+First boot checks the slot before the mesh join. It accepts a bare slot ID or a 32-character
+lowercase hexadecimal slot ID with a generation suffix. The suffix consists of `.g` and
+1–18 decimal digits with no leading zero. The router uses the full CN for access control.
+If the check fails, confirm that the slot ID and signed bundle came from the same enrollment.
 
 ## Bring-up
 

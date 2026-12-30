@@ -8,7 +8,7 @@
 # audit-sink.yml). It runs first-boot as root, writes compose/.env, and starts the compose
 # stack; the trap stops the stack and removes what it created.
 #
-# The synthetic leaf matches what a machine enrollment mints: ECDSA P-256, CN = the slot anchor,
+# The synthetic leaf matches what a machine enrollment mints: ECDSA P-256, CN = <slot>.g1,
 # a DNS and a URI SAN, EKU serverAuth+clientAuth (the pod router presents the same leaf as its
 # LISTEN certificate, so it needs serverAuth). LEAF_EKU=clientAuth reproduces a leaf that lacks it.
 #
@@ -23,6 +23,7 @@ source "${POD_DIR}/host/fabric-peer-identity.sh"
 LEAF_EKU="${LEAF_EKU:-serverAuth,clientAuth}"
 PUBLISH_COUNT="${PUBLISH_COUNT:-5}"
 SLOT="7f3c2a1000004000800000000000c1a0"         # synthetic slot anchor
+LEAF_CN="${SLOT}.g1"
 PROFILE_NAME="ci-local"                       # profiles/*-local/ is gitignored
 WORK="$(mktemp -d)"
 STATE="${WORK}/state"
@@ -63,7 +64,7 @@ openssl req -x509 -new -key "$MINT/ca.key" -sha256 -days 2 -subj "/CN=synthetic-
   -out "$MINT/ca.pem" 2>/dev/null
 openssl ecparam -name prime256v1 -genkey -noout -out "$MINT/leaf.key.sec1" 2>/dev/null
 openssl pkcs8 -topk8 -nocrypt -in "$MINT/leaf.key.sec1" -out "$MINT/leaf.key"
-openssl req -new -key "$MINT/leaf.key" -subj "/CN=${SLOT}" -out "$MINT/leaf.csr" 2>/dev/null
+openssl req -new -key "$MINT/leaf.key" -subj "/CN=${LEAF_CN}" -out "$MINT/leaf.csr" 2>/dev/null
 printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=%s\nsubjectAltName=DNS:client.%s.synthetic.peer,URI:urn:goat:synthetic:org=%s\n' \
   "$LEAF_EKU" "$SLOT" "$SLOT" > "$MINT/leaf.ext"
 openssl x509 -req -in "$MINT/leaf.csr" -CA "$MINT/ca.pem" -CAkey "$MINT/ca.key" \
@@ -178,7 +179,11 @@ applied_sha="$(sudo cat "$STATE/zenoh/.config.applied.sha256")"
 [ "$rendered_sha" = "$applied_sha" ] || fail "first-boot did not record the config loaded by the router"
 [ "$(sudo cat "$STATE/zenoh/.fabric-router-cn.applied")" = synthetic-fabric-router ] \
   || fail "first-boot did not record the healthy fabric router identity"
-router_zid="$(printf '%s' "${SLOT}|moon-pod-router" | sha256sum | cut -c1-32 | sed 's/^0*//')"
+sudo grep -Fq "cert_common_names: [\"${LEAF_CN}\"]" "$STATE/zenoh/config.json5" \
+  || fail "the pod ACL lost the certificate generation"
+sudo grep -Fq "key_exprs: [\"${SLOT}/**\"]" "$STATE/zenoh/config.json5" \
+  || fail "the write namespace changed with the certificate generation"
+router_zid="$(printf '%s' "${LEAF_CN}|moon-pod-router" | sha256sum | cut -c1-32 | sed 's/^0*//')"
 sudo grep -Fq "id: \"${router_zid}\"" "$STATE/zenoh/config.json5" \
   || fail "first-boot did not render the deterministic pod router ZID"
 [ "$(docker inspect -f '{{.State.Health.Status}}' "$ROUTER")" = healthy ] \
