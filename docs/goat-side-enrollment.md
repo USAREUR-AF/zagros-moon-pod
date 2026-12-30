@@ -1,8 +1,7 @@
 # Goat-side enrollment (operator runbook)
 
-The partner's bundle exists only after the goat side enrolls the pod machine. This is
-the operator's half of [`partner-run-guide.md`](partner-run-guide.md): what to run, and
-the sharp edges as they stand today.
+Enroll the base pod (router and audit sink) as `POD`. Enrollment creates the
+bundle that the partner needs for [host setup](partner-run-guide.md).
 
 ## Seed the custodian's grant (once)
 
@@ -21,48 +20,47 @@ quota omits the flag.
 
 ## Enroll the pod
 
-PLATFORM class requires `--workloads` so the machine's mesh groups derive from the
-functions the pod performs.
+Use `POD` for a base pod that joins the goatnet's mesh and uses its identity
+services (ADR 1092). Omit `--workloads`. The `KID` class is for a gateway
+that translates data for devices that cannot use the fabric directly.
 
-Known goat 0.4.43 bug: the CLI lowercases workloads into a case-sensitive server-side
-derivation map, so every CLI enroll of a PLATFORM machine fails with a 400. Until the
-fix lands, POST the API directly with UPPERCASE workloads and the operator's portal
-token as Bearer.
+Use the machine handle as `POD_ID`. In this example, an operator enrolls
+`pod-01` for `custodian-01`. Replace both handles with your own values.
+If you are the custodian, omit `--custodian custodian-01`.
+For an exercise, add `--exercise <name>` to select the exercise scope.
 
-Keep the token off the command line: an inline `-H "Authorization: Bearer ..."` lands
-in shell history and is readable in `ps` for the life of the request. Put the header
-in a file and hand curl the file:
-
-```
-read -rs TOKEN        # paste the operator portal token; nothing echoes
-install -m 600 /dev/null /tmp/enroll-hdr
-printf 'Authorization: Bearer %s\n' "$TOKEN" > /tmp/enroll-hdr
-unset TOKEN
-
-curl -X POST <portal>/api/machines/enroll \
-  -H @/tmp/enroll-hdr \
-  -H 'Content-Type: application/json' \
-  -d '{"machine_handle":"<handle>","node_class":"PLATFORM","autonomy":"supervised",
-       "workloads":["KID"],"custodian":"<custodian>"}'
-
-rm /tmp/enroll-hdr
+```sh
+goat machine enroll pod-01 --node-class POD --autonomy supervised --custodian custodian-01
 ```
 
-For the base pod (router + audit-sink), `["KID"]` is the derived-data workload set.
+Keep the enrollment output secret. Check the `groups` line for the site's
+or exercise's `POD` group. Enrollment selects this group automatically.
+If the portal issues no setup key, contact the site operator before handover.
 
-## When an enroll refuses
+## Find the pod by handle
 
-The CLI's 400 is a composite guess-list and hides the server's message. Repeat the
-request with curl and read the JSON `error.message`; it names the actual objection
-(for example `no_mesh_mapping`).
+1. Run `goat machine ls`. Operators see all enrolled machines. Custodians see only their own machines.
+2. Find the row for the handle, for example `pod-01`. Check that the class is `POD`.
+3. After the host joins NetBird, find the same handle in the site's or exercise's `POD` group.
+
+If the row shows `PLATFORM` with `[KID]`, look in the corresponding `KID` group.
+Confirm the original enrollment with the custodian. Do not enroll the pod
+again or add a group by hand.
+
+## If enrollment fails
+
+Read the server message in the CLI error. If the message names a missing
+group, ask the site operator to check the scope and group configuration.
 
 ## Handle the mint response as a secret
 
-A successful mint returns the slot, the machine's portal api_key, a tokenized bundle
-URL, and a single-use mesh setup key with a 720h join window. Treat the whole response
-as a secret in transit. Fetch the bundle tarball and deliver it to the pod host
-out-of-band; a lapsed setup key is re-minted quota-neutrally with
-`goat machine mesh-key <handle>` (no re-enroll).
+Protect the entire response, including the slot, portal API key, bundle URL
+and single-use mesh setup key. Fetch the bundle tarball. Deliver it to the
+pod host out of band.
+
+The site sets the time limit for the setup key. If the key expires before
+the host joins, run `goat machine mesh-key <handle>`. For an exercise, include
+the original `--exercise <name>` again. A replacement key uses no extra quota.
 
 The complete handover contains:
 
