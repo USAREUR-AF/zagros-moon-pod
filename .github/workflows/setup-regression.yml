@@ -24,6 +24,8 @@ jobs:
             python3 tests/test-catalog-publish-count.py
       - name: Setup regression tests
         run: bash tests/setup-helpers-local.sh
+      - name: FR201 eMMC and recovery checks
+        run: python3 -B tests/test-fr201.py
       - name: First-boot identity tests
         run: bash tests/first-boot-identity-local.sh
       - name: Stubbed setup end-to-end tests
